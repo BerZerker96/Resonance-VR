@@ -1,0 +1,40 @@
+diff --git a/src/window.cpp b/src/window.cpp
+index d1d96b5..f272ae5 100644
+--- a/src/window.cpp
++++ b/src/window.cpp
+@@ -216,6 +216,7 @@ void ResolutionStart() {
+ //   * WM_SIZE tells the game the eye size,
+ //   * GetClientRect on the game window answers the eye size (what IGCS-style hotsampling relies on),
+ // so the game asks for - and renders at - exactly the eye size, whatever fits on the monitor.
++#include <thread>
+ #include "MinHook.h"
+ static WNDPROC g_origProc = nullptr;
+ static bool g_applying = false;
+@@ -303,7 +304,26 @@ void ResolutionGameSizeMismatch(unsigned vw, unsigned vh, unsigned bw, unsigned
+     LOGE("resolution: the game draws its 3D at %u x %u (its own resolution setting), not at the forced %u x %u - the forced size is dropped for this session, "
+          "the game renders at its own size. Set render_resolution = game, and pick the game's resolution in its graphics menu (higher = sharper in the headset).", vw, vh, bw, bh);
+     g_followGame = true; g_targetSet = false;
+-    if (g_hwnd) SetWindowPos(g_hwnd, nullptr, 0, 0, (int)vw, (int)vh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
++    if (!g_hwnd) return;
++    // The game only ResizeBuffers() when its window changes size. If the window already has the size the game draws at
++    // (the eye-shape window the mod made), SetWindowPos with that same size sends no WM_SIZE and the swap chain stays at
++    // the old eye size: with the game's DLSS on, its final image is then made at the swap chain's size while the 3D is
++    // drawn at the game's own size, and the picture comes out squeezed (aspect wrong). Give the game a real size change
++    // (2 px, then back) so it runs its own resize path and makes the swap chain, targets and output the same size.
++    RECT rc = {}; (o_GetClientRect ? o_GetClientRect : GetClientRect)(g_hwnd, &rc);
++    bool sameSize = rc.right == (LONG)vw && rc.bottom == (LONG)vh;
++    HWND hw = g_hwnd;
++    if (!sameSize || bw == vw) {
++        SetWindowPos(hw, nullptr, 0, 0, (int)vw, (int)vh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
++        if (!sameSize) return;
++    }
++    LOGI("resolution: the window already is %u x %u - nudged by 2 px so the game resizes its swap chain (%u x %u) to it", vw, vh, bw, bh);
++    std::thread([hw, vw, vh]() {
++        auto flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_ASYNCWINDOWPOS;
++        SetWindowPos(hw, nullptr, 0, 0, (int)vw - 2, (int)vh, flags);
++        Sleep(400);
++        SetWindowPos(hw, nullptr, 0, 0, (int)vw, (int)vh, flags);
++    }).detach();
+ }
+ 
+ // 0.9.3 (Framework Boost 1): every 10 s - the runtime's recommended size rechecked (SteamVR's resolution slider, Pimax / Virtual Desktop
