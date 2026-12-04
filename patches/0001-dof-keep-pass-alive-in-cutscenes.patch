@@ -1,0 +1,17 @@
+diff --git a/src/camera.cpp b/src/camera.cpp
+index 7affa3e..8398cfa 100644
+--- a/src/camera.cpp
++++ b/src/camera.cpp
+@@ -903,7 +903,11 @@ static void __fastcall H_DofPass(void* self, void* view, float* params) {
+     int m = g_dofMode;   // 0 game, 1 off in cutscenes, 2 off
+     bool off = m == 2 || (m == 1 && g_cutscene);
+     if (off && g_cam.mode != VRMODE_SCREEN && !g_cam.flatNow && params && game::Readable(params + 3, 4) && params[3] > 0.f) {
+-        float keep = params[3]; params[3] = 0.f;
++        // Do NOT pass 0 here. With the blur amount at 0 the game takes its no-DOF path and frees the DOF render targets;
++        // in a cutscene (or any frame whose other state still expects them) a later pass then reads the freed handle
++        // (-1) and the game crashes at exe+15e5a3d when a new regime starts. A tiny positive amount keeps the pass and its
++        // targets alive and consistent, and the blur it draws is below visibility (0.1% of the game's amount).
++        float keep = params[3]; params[3] = keep * 0.001f > 1e-5f ? keep * 0.001f : 1e-5f;
+         o_DofPass(self, view, params);
+         params[3] = keep; InterlockedIncrement(&g_dofOff);
+         return;
